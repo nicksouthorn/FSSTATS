@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Plot a histogram from fsstats.py CSV output."""
 
+# pylint: disable=invalid-name
+
 from __future__ import annotations
 
 import argparse
@@ -12,7 +14,9 @@ from typing import TextIO
 
 
 @dataclass(frozen=True)
-class Bucket:
+class Bucket:  # pylint: disable=too-many-instance-attributes
+    """Represent one histogram bucket and its aggregate values."""
+
     lower: float
     upper: float
     count: float
@@ -24,6 +28,7 @@ class Bucket:
 
     @property
     def label(self) -> str:
+        """Return a display label for this bucket's range."""
         if self.lower == -1:
             return f"< {self.upper:g}"
         if self.upper == -1:
@@ -33,6 +38,8 @@ class Bucket:
 
 @dataclass(frozen=True)
 class Histogram:
+    """Represent a named histogram and its ordered buckets."""
+
     name: str
     buckets: tuple[Bucket, ...]
 
@@ -105,8 +112,9 @@ def plot_histogram(
     metric: str,
     output: str | None,
 ) -> None:
+    """Render a histogram using the selected metric."""
     try:
-        from matplotlib import pyplot as plt
+        from matplotlib import pyplot as plt  # pylint: disable=import-outside-toplevel
     except ImportError as error:
         raise RuntimeError(
             "plotting requires matplotlib; install it with "
@@ -140,6 +148,7 @@ def plot_histogram(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse command-line options for the plotting utility."""
     parser = argparse.ArgumentParser(
         description="Plot a histogram from fsstats.py CSV output."
     )
@@ -173,7 +182,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(  # pylint: disable=too-many-return-statements
+    argv: list[str] | None = None,
+) -> int:
+    """Read the input report, handle listing, and render the requested plot."""
     args = parse_args(argv)
     try:
         with open(args.input, encoding="utf-8", newline="") as source:

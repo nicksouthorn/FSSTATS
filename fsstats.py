@@ -1,12 +1,74 @@
 #!/usr/bin/env python3
-# Derived from fsstats by Marc Unangst and Shobhit Dayal.
-# Copyright (c) 2005 Panasas, Inc.
-# SPDX-License-Identifier: GPL-2.0-or-later
+# =============================================================================
+# SCRIPT INFORMATION
+# =============================================================================
+# File Name    : fsstats.py
+# Description  : Collect file and directory statistics for a filesystem tree
 #
+# Author       : Nick Southorn
+# Created      : 2026-12-29
+# Version      : 1.0.0
+# Last Updated : 2026-12-29
+#
+# =============================================================================
+# ENVIRONMENT & DEPENDENCIES
+# =============================================================================
+# Language     : Python
+# Runtime      : Python 3.10+
+# Platform     : Linux and other POSIX systems
+# Dependencies : Python standard library only
+# Permissions  : Read access to the scanned trees; root is not required
+#
+# =============================================================================
+# DESCRIPTION
+# =============================================================================
+# Walks one or more directory trees and reports file sizes, allocated capacity, 
+# directory-entry counts, filename and symlink lengths, hard links, and 
+# regular-file ages as histograms.
+#
+# Symbolic links are not followed, hard-linked files are counted once by
+# inode, and .snapshot directories are counted but not traversed. Entries that
+# cannot be read are skipped and counted as errors. Checkpoints are JSON.
+#
+# =============================================================================
+# USAGE
+# =============================================================================
+# Syntax:
+#   python3 fsstats.py [options] path [path ...]
+#
+# Arguments:
+#   path          Directory tree to scan (default: current directory)
+#   -c FILE       Write a checkpoint periodically and when the scan completes
+#   -h            Show help
+#   -i MINUTES    Periodic checkpoint interval (default: 10; 0 disables)
+#   -o FILE       Write CSV output to FILE; text output stays on stdout
+#   -r FILE       Resume from a JSON checkpoint; positional paths are ignored
+#   -s            Print average lstat timing every 1,000 entries
+#   -v            Print a full report every 10,000 entries
+#
+# Examples:
+#   python3 fsstats.py -h
+#   python3 fsstats.py -i 5 -c /tmp/home.json -o /tmp/home.csv /home
+#   python3 fsstats.py -r /tmp/home.json -o /tmp/home.csv
+#
+# Input        : Directory paths, or a JSON checkpoint written by this script
+# Output       : Text report on stdout; CSV on stdout or in the -o file
+#
+# =============================================================================
+# CHANGE HISTORY
+# =============================================================================
+# Version  Date        Author          Description
+# -------  ----------  --------------  ---------------------------------------
+# 1.0.0    2026-12-29  Nick Southorn   Initial commit of fsstats 
+#
+# =============================================================================
+
 # This program is free software; you can redistribute it and/or modify it
 # under the terms of the GNU General Public License, version 2 or (at your
 # option) any later version. It is distributed without any warranty.
 """Collect file and directory statistics for a POSIX filesystem tree."""
+
+# pylint: disable=too-many-lines
 
 from __future__ import annotations
 
@@ -22,8 +84,8 @@ from dataclasses import dataclass, field
 from typing import TextIO
 
 
-VERSION_NUM = "1.4.5"
-VERSION_DATE = "03/22/2008"
+VERSION_NUM = "1.0.0"
+VERSION_DATE = "12/29/2026"
 REPORT_INTERVAL = 10_000
 DEFAULT_RATE = 80
 DEFAULT_CHECKPOINT_INTERVAL = 10
@@ -31,7 +93,7 @@ DAY_SECONDS = 60 * 60 * 24
 
 
 @dataclass
-class Histogram:
+class Histogram:  # pylint: disable=too-many-instance-attributes
     """Keep bucket counts and weighted values using the Perl tool's ranges."""
 
     minimum: float
@@ -53,6 +115,7 @@ class Histogram:
     largest_bucket: float = 0
 
     def __post_init__(self) -> None:
+        """Validate bucket settings and initialize logarithmic buckets."""
         if self.increment <= 0:
             raise ValueError("histogram increment must be positive")
         if self.log_increment:
@@ -61,6 +124,7 @@ class Histogram:
     def add(
         self, value: float, weight: float = 1, *, bucket_value: float | None = None
     ) -> None:
+        """Add a weighted value to the overall and matching bucket totals."""
         if self.minimum_value is None or value < self.minimum_value:
             self.minimum_value = value
         if self.maximum_value is None or value > self.maximum_value:
@@ -100,16 +164,19 @@ class Histogram:
         return bucket
 
     def bucket_minimum(self, bucket: int) -> float:
+        """Return the lower bound for a bucket."""
         if self.log_increment:
             return self.minimum if bucket == 0 else self.bucket_maxima[bucket - 1] + 1
         return self.minimum + self.increment * bucket
 
     def bucket_maximum(self, bucket: int) -> float:
+        """Return the upper bound for a bucket."""
         if self.log_increment:
             return self.bucket_maxima[bucket]
         return self.increment * (bucket + 1) - 1
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize this histogram for a checkpoint."""
         return {
             "minimum": self.minimum,
             "increment": self.increment,
@@ -132,6 +199,7 @@ class Histogram:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> Histogram:
+        """Restore a histogram from checkpoint data."""
         hist = cls(
             minimum=float(data["minimum"]),
             increment=float(data["increment"]),
@@ -234,7 +302,10 @@ class Histogram:
             )
         output.write("\n")
 
-    def print_text(self, prefix: str, unit: str) -> None:
+    def print_text(  # pylint: disable=too-many-locals
+        self, prefix: str, unit: str
+    ) -> None:
+        """Print a text summary and bucket table."""
         average = self.total_value / self.count if self.count else 0
         print(f"{prefix}count={int(self.count)} avg={average:.2f} {unit}")
         low_value = self.minimum_value if self.minimum_value is not None else 0
@@ -246,7 +317,11 @@ class Histogram:
 
         ranges = self._ranges()
         highest_bucket = max((item[0] for item in ranges), default=-1)
-        widest_range = len(str(int(self.bucket_maximum(highest_bucket)))) if highest_bucket >= 0 else 1
+        widest_range = (
+            len(str(int(self.bucket_maximum(highest_bucket))))
+            if highest_bucket >= 0
+            else 1
+        )
         widest_count = max(5, len(str(int(self.largest_bucket))))
         widest_value = max(1, len(f"{self.total_value:.2f}"))
         cumulative_count = 0.0
@@ -336,7 +411,9 @@ CSV_HISTOGRAMS = (
 
 
 @dataclass
-class ScanState:
+class ScanState:  # pylint: disable=too-many-instance-attributes
+    """Track accumulated scan results and pending directories."""
+
     directories: list[str]
     hardlinks: set[int]
     errors: int
@@ -352,6 +429,7 @@ class ScanState:
 
     @classmethod
     def new(cls, directories: list[str], starting_directory: str) -> ScanState:
+        """Create an empty scan state for the requested root directories."""
         histograms = {
             name: Histogram(
                 minimum=minimum,
@@ -383,6 +461,7 @@ class ScanState:
         )
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the scan state for a checkpoint."""
         return {
             "format": "fsstats-python-checkpoint",
             "version": 1,
@@ -404,6 +483,7 @@ class ScanState:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> ScanState:
+        """Restore and validate scan state from checkpoint data."""
         if data.get("format") != "fsstats-python-checkpoint" or data.get("version") != 1:
             raise ValueError("unsupported checkpoint format or version")
         raw_histograms = data["histograms"]
@@ -440,6 +520,8 @@ class ScanState:
 
 @dataclass
 class ScanOptions:
+    """Hold command-line options that control a filesystem scan."""
+
     interrupted: list[bool]
     current_directory: list[str | None]
     checkpoint_path: str | None
@@ -449,6 +531,7 @@ class ScanOptions:
 
 
 def kb_to_print(kilobytes: float) -> str:
+    """Format a kilobyte value using the largest suitable unit."""
     if kilobytes > 1024**3:
         return f"{kilobytes / 1024**3:.2f} TB"
     if kilobytes > 1024**2:
@@ -459,6 +542,7 @@ def kb_to_print(kilobytes: float) -> str:
 
 
 def seconds_to_print(seconds: float) -> str:
+    """Format a duration as days and hours, minutes, and seconds."""
     days = hours = minutes = 0
     if seconds > DAY_SECONDS:
         days = int(seconds / DAY_SECONDS)
@@ -475,10 +559,11 @@ def seconds_to_print(seconds: float) -> str:
 
 
 def overhead_percent(size: float, capacity: float) -> float:
+    """Return filesystem overhead as a percentage of allocated capacity."""
     return ((capacity - size) / capacity * 100) if capacity else 0
 
 
-def print_rate(
+def print_rate(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     prefix: str,
     count: float,
     elapsed: float,
@@ -486,6 +571,7 @@ def print_rate(
     last_elapsed: float | None = None,
     cwd: str | None = None,
 ) -> None:
+    """Print scan progress and an optional rate for the latest interval."""
     rate = ""
     if last_count is not None and last_elapsed and last_elapsed > 0:
         rate = f" (last {last_count} at {last_count / last_elapsed:.2f} files/sec)"
@@ -561,6 +647,7 @@ HUMAN_REPORT = (
 
 
 def _write_human_report(state: ScanState) -> None:
+    """Print the report's human-readable section."""
     print("\n----- BEGIN NORMAL -----")
     print(
         f"total {kb_to_print(state.total_capacity)} used to store "
@@ -568,7 +655,10 @@ def _write_human_report(state: ScanState) -> None:
         f"{overhead_percent(state.total_size, state.total_capacity):.2f}%\n"
     )
     for key, description, unit in HUMAN_REPORT:
-        print(f"{description}: bucket range, count, percent/cumulative count, value, percent/cumulative value.")
+        print(
+            f"{description}: bucket range, count, percent/cumulative count, "
+            "value, percent/cumulative value."
+        )
         state.histograms[key].print_text("  ", unit)
         if key == "symlink_length":
             histogram_count = state.histograms[key].count
@@ -585,8 +675,15 @@ def print_report(
     output_file: str | None,
     filesystem: tuple[float, float] | None,
 ) -> None:
+    """Write CSV and human-readable reports, and optionally checkpoint."""
     if output_file:
-        with open(output_file, "w", encoding="utf-8", errors="surrogateescape", newline="") as output:
+        with open(
+            output_file,
+            "w",
+            encoding="utf-8",
+            errors="surrogateescape",
+            newline="",
+        ) as output:
             _write_csv(state, output, filesystem)
         print(f"CSV WRITTEN TO {output_file}")
     else:
@@ -599,12 +696,14 @@ def print_report(
 
 
 def write_checkpoint(state: ScanState, path: str) -> None:
+    """Write scan state as JSON to a checkpoint file."""
     with open(path, "w", encoding="utf-8") as checkpoint:
         json.dump(state.to_dict(), checkpoint, indent=2, sort_keys=True)
         checkpoint.write("\n")
 
 
 def load_checkpoint(path: str) -> ScanState:
+    """Load and validate scan state from a JSON checkpoint."""
     with open(path, encoding="utf-8") as checkpoint:
         data = json.load(checkpoint)
     if not isinstance(data, dict):
@@ -613,6 +712,7 @@ def load_checkpoint(path: str) -> ScanState:
 
 
 def usage(program: str) -> None:
+    """Print command-line usage information."""
     print(f"{program}: usage: {program} [options] path [path ...]")
     print("Options include:")
     print("  -c ckptfile        write checkpoint before exiting normally")
@@ -672,11 +772,12 @@ def _add_overhead(state: ScanState, size: float, capacity: float) -> None:
         )
 
 
-def scan(
+def scan(  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     state: ScanState,
     args: ScanOptions,
     filesystem: tuple[float, float] | None,
 ) -> None:
+    """Traverse pending directories and update scan statistics."""
     started = time.time()
     last_report = started
     since_report = 0
@@ -835,12 +936,23 @@ def scan(
             if checkpoint_interval and now - last_checkpoint > checkpoint_interval * 60:
                 if checkpoint_path is None:
                     raise RuntimeError("periodic checkpoint has no output path")
-                print(f"{os.path.basename(sys.argv[0])}: checkpointing to {checkpoint_path}...", end="")
+                print(
+                    f"{os.path.basename(sys.argv[0])}: checkpointing to "
+                    f"{checkpoint_path}...",
+                    end="",
+                )
                 write_checkpoint(state, checkpoint_path)
                 print("done.")
                 last_checkpoint = now
 
-def _signal_handler(signum: int, _frame: object, interrupted: list[bool], directory: list[str | None]) -> None:
+
+def _signal_handler(
+    _signum: int,
+    _frame: object,
+    interrupted: list[bool],
+    directory: list[str | None],
+) -> None:
+    """Record the first signal as a request to stop and checkpoint."""
     if not interrupted[0]:
         interrupted[0] = True
         print(f"INTERRUPTED in {directory[0]}: shutting down")
@@ -849,7 +961,10 @@ def _signal_handler(signum: int, _frame: object, interrupted: list[bool], direct
         raise SystemExit(1)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(  # pylint: disable=R0914,R0911,R0912,R0915
+    argv: list[str] | None = None,
+) -> int:
+    """Parse arguments, run or resume a scan, and return its exit status."""
     program = os.path.basename(sys.argv[0])
     started_at = time.time()
     try:

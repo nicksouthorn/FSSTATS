@@ -1,3 +1,5 @@
+# pylint: disable=invalid-name,missing-module-docstring,missing-class-docstring,missing-function-docstring
+
 import io
 import subprocess
 import sys
@@ -54,7 +56,7 @@ class ReadHistogramsTests(unittest.TestCase):
         self.assertEqual(overflow.label, "> 127")
 
     def test_saves_a_histogram_image(self):
-        from matplotlib import pyplot as plt
+        from matplotlib import pyplot as plt  # pylint: disable=import-outside-toplevel
 
         plt.switch_backend("Agg")
         with tempfile.TemporaryDirectory() as temporary:

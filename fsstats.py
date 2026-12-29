@@ -22,8 +22,8 @@
 # =============================================================================
 # DESCRIPTION
 # =============================================================================
-# Walks one or more directory trees and reports file sizes, allocated capacity, 
-# directory-entry counts, filename and symlink lengths, hard links, and 
+# Walks one or more directory trees and reports file sizes, allocated capacity,
+# directory-entry counts, filename and symlink lengths, hard links, and
 # regular-file ages as histograms.
 #
 # Symbolic links are not followed, hard-linked files are counted once by
@@ -59,7 +59,7 @@
 # =============================================================================
 # Version  Date        Author          Description
 # -------  ----------  --------------  ---------------------------------------
-# 1.0.0    2026-12-29  Nick Southorn   Initial commit of fsstats 
+# 1.0.0    2026-12-29  Nick Southorn   Initial commit of fsstats
 #
 # =============================================================================
 
